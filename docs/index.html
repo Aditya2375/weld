@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weld - kernel fusion on a lazy tensor graph, implemented and measured</title>
+<meta name="description" content="A lazy tensor graph, three kernel-fusion policies and a small cost model, written from the ideas in tinygrad and measured on six workloads: kernels, bytes moved, recomputed arithmetic and float32 error. No GPU, no network, runs in the browser.">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="wrap head-row">
+    <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><div><h1>Weld</h1><p class="tag">kernel fusion, measured</p></div></div>
+    <nav>
+      <a href="#play" data-tab="play" class="tab on">Playground</a>
+      <a href="#results" data-tab="results" class="tab">Results</a>
+      <a href="#method" data-tab="method" class="tab">Method</a>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+
+  <section id="tab-play" class="panel">
+    <p class="lede">A tensor library that is lazy builds a graph of operations first and decides later how many GPU kernels to launch. <strong>Weld</strong> is a small version of that idea. Pick a workload and a scheduling policy to see which nodes are stored, which are folded into their neighbours, the kernels that result, and what they cost in memory traffic and arithmetic. Every kernel shown is the one the page runs.</p>
+    <div class="ask-bar">
+      <select id="w-select" aria-label="workload"></select>
+      <select id="p-select" aria-label="policy"></select>
+      <select id="r-select" aria-label="cost model"></select>
+    </div>
+    <div class="chips" id="status"></div>
+    <h3>Graph, schedule and kernels</h3>
+    <pre class="md chart tall" id="trace"></pre>
+  </section>
+
+  <section id="tab-results" class="panel hidden">
+    <p class="lede">Every number below is computed in your browser by the same code the tests run in Node. Dev workloads (mlp, layernorm, softmax) were used while building the schedulers. Held-out workloads (attention, adam, gated) were defined with them but never used to change a policy or the cost model. Counts are exact: they come from the generated kernels and are checked against what the interpreter executes. No timings are reported, because an interpreter in a browser says nothing about a GPU.</p>
+    <div id="results-grid"></div>
+  </section>
+
+  <section id="tab-method" class="panel hidden">
+    <dl class="method-dl">
+      <dt>No GPU, no network</dt><dd>Tensors are small, random, and seeded. Kernels are lists of loads and arithmetic that a plain JavaScript interpreter runs, so nothing here measures speed. The page has no dependencies and makes no network requests.</dd>
+      <dt>The graph</dt><dd>A node is a leaf, a constant, a unary or binary elementwise op, a reduce (sum or max over the last axis), or a view (permute, add or drop a size-1 axis, broadcast a size-1 axis). A matmul is a broadcast multiply followed by a sum, so a fused matmul never stores the M x N x K product.</dd>
+      <dt>The policies</dt><dd>eager stores every op, like running a program line by line. elementwise fuses chains of elementwise ops, but a reduce reads a stored input. full also folds the elementwise ops under a reduce into the reduce kernel. A node that feeds several kernels is recomputed in each of them. greedy starts from full and stores a shared node whenever the cost model says that is cheaper.</dd>
+      <dt>The cost model</dt><dd>cost = arithmetic ops + price x (element loads + stores) + 2,000 x kernels. The price is how many ops one memory access is worth, set to 0.5, 2, 8 or 32. It is a model, not a measurement of any device. The best schedule is found by trying every subset of the shared nodes.</dd>
+      <dt>What is mine and what is not</dt><dd>The ideas (a lazy graph, a scheduler that cuts it into kernels, fusing elementwise work into a reduce) follow tinygrad's developer documentation. The code, the cost model, the three policies and the evaluation are written here. tinygrad also fuses work after a reduce into the reduce kernel and searches kernel shapes. Weld does neither: a reduce always writes a buffer and a consumer starts a new kernel.</dd>
+      <dt>Numerics</dt><dd>Buffers hold float32 and arithmetic inside a kernel runs in float64, which is how a JavaScript interpreter works. A fused kernel skips the float32 rounding of the values it does not store, so fusion changes the bits of the answer. The reference evaluator keeps everything in float64.</dd>
+      <dt>Limits</dt><dd>Six workloads, small shapes, one reduce axis (the last), no gradients, no real device, no timing. The optimum is searched over shared nodes only. Fusion that is outside that space can still be cheaper: layernorm under eager at the lowest memory price is.</dd>
+    </dl>
+    <p class="fine">Inspired by tinygrad (tinygrad/tinygrad, MIT, Copyright (c) 2024, the tiny corp). Weld uses none of its code, is not affiliated with it, and does not run tinygrad programs.</p>
+  </section>
+</main>
+<footer><div class="wrap">MIT licensed. Inspired by <a href="https://github.com/tinygrad/tinygrad">tinygrad</a> (MIT). Synthetic data only.</div></footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

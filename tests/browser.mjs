@@ -1,0 +1,125 @@
+import * as E from "../docs/eval.js";
+// browser end-to-end: serve docs/, drive the real page, assert the engine runs in-browser
+// and the interactive flows work. needs @playwright/test.
+import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import { join, extname } from "node:path";
+import { chromium } from "@playwright/test";
+
+const root = new URL("..", import.meta.url).pathname;
+const docs = join(root, "docs");
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
+const server = createServer((req, res) => {
+  const path = join(docs, req.url === "/" ? "index.html" : decodeURIComponent(req.url.split("?")[0]));
+  let body;
+  try { body = readFileSync(path); } catch { res.writeHead(404); res.end("nope"); return; }
+  res.writeHead(200, { "content-type": MIME[extname(path)] || "application/octet-stream" });
+  res.end(body);
+});
+await new Promise((r) => server.listen(0, r));
+const base = `http://127.0.0.1:${server.address().port}/`;
+
+let failed = 0;
+function ok(cond, name) { if (cond) console.log("ok - " + name); else { failed++; console.error("FAIL " + name); } }
+
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(base);
+  await page.waitForSelector("#trace");
+  const TR = () => page.textContent("#trace"), ST = () => page.textContent("#status");
+  const chip = async (k) => { const all = await page.$$eval("#status .chip", (e) => e.map((x) => x.textContent)); const t = all.find((x) => x.startsWith(k + " ")); return t ? t.slice(k.length + 1) : null; };
+  ok(errors.length === 0, "page loads with no JS errors" + (errors.length ? ": " + errors[0] : ""));
+
+  ok(!/null|undefined|NaN/.test((await TR()) + (await ST())), "no stray null or undefined on the playground");
+  const fmt = (x) => Math.round(x).toLocaleString("en-US");
+  const same = async (w, p, r, name) => {
+    await page.selectOption("#w-select", w); await page.selectOption("#p-select", p); await page.selectOption("#r-select", String(r));
+    const x = E.run(w, p, { ...E.DEFAULT_COST, r }), m = x.m;
+    ok((await chip("kernels")) === String(m.kernels) && (await chip("bytes moved")) === `${fmt(m.bytes / 1024)} KB` && (await chip("arithmetic ops")) === fmt(m.ops) && (await chip("element loads")) === fmt(m.loads) && (await chip("error vs float64")) === x.err.toExponential(1) && (await chip("modeled cost")) === fmt(x.cost), `${name}: chips equal Node`);
+    const t = await TR();
+    ok(t.includes(E.kernelText(w, p, { ...E.DEFAULT_COST, r })) && E.graphLines(w, p, { ...E.DEFAULT_COST, r }).every((l) => t.includes(l)), `${name}: kernels and node list equal Node`);
+  };
+  await same("softmax", "full", 8, "softmax full");
+  await same("softmax", "eager", 8, "softmax eager");
+  await same("mlp", "elementwise", 2, "mlp elementwise");
+  await same("attention", "greedy", 0.5, "attention greedy r=0.5");
+  await same("attention", "greedy", 32, "attention greedy r=32");
+  await same("adam", "full", 8, "adam full");
+  await same("gated", "greedy", 8, "gated greedy");
+  await same("layernorm", "full", 8, "layernorm full");
+  ok((await TR()).includes("acc = acc + t") && (await TR()).includes("for k in 0.."), "a reduce kernel shows its accumulator and inner loop");
+  const k1 = await chip("kernels"); await page.selectOption("#p-select", "eager"); ok(+(await chip("kernels")) > +k1, "eager makes more kernels than full");
+  await page.selectOption("#w-select", "softmax"); await page.selectOption("#p-select", "greedy");
+  await page.selectOption("#r-select", "0.5"); const g1 = await chip("kernels"); await page.selectOption("#r-select", "32"); const g2 = await chip("kernels");
+  ok(+g1 > +g2, `greedy stores more shared nodes (more kernels) when memory is cheap: ${g1} against ${g2}`);
+  ok((await page.$$eval("#trace *", (e) => e.length)) === 0, "the view has no child elements (all text)");
+
+  await page.click('[data-tab="results"]');
+  await page.waitForSelector("#results-grid table", { timeout: 60000 });
+  ok((await page.$$eval("#results-grid table", (t) => t.length)) === 6, "results lists six tables");
+  ok(!/null|undefined|NaN/.test(await page.textContent("#results-grid")), "results contain no null, undefined or NaN");
+  const rows = await page.$$eval("#results-grid table", (t) => t.map((x) => [...x.querySelectorAll("tbody tr")].map((r) => [...r.children].map((c) => c.textContent))));
+  const mm = E.matmulTable().map((r) => [r[0], r[1], r[2], r[3], r[4], Math.round(r[5] / 100) / 10]);
+  [E.scheduleTable(), E.savingsTable(), mm, E.numericsTable(), E.costTable(), E.sharedTable()].forEach((t, i) => {
+    const want = t.map((r) => r.map(String));
+    ok(JSON.stringify(rows[i]) === JSON.stringify(want), `table ${i + 1} equals Node (all ${want.length} rows)`);
+  });
+
+  const d = await browser.newPage();
+  await d.goto(base + "#play/attention/greedy/2"); await d.waitForSelector("#trace");
+  const vals = await d.evaluate(() => ["w", "p", "r"].map((k) => document.querySelector(`#${k}-select`).value));
+  ok(JSON.stringify(vals) === JSON.stringify(["attention", "greedy", "2"]), "deep link selects all controls: " + vals);
+  await d.close();
+  const f = await browser.newPage();
+  await f.goto(base + "#play/zzz/nope/9"); await f.waitForSelector("#trace");
+  const fv = await f.evaluate(() => ["w", "p", "r"].map((k) => document.querySelector(`#${k}-select`).value));
+  ok(JSON.stringify(fv) === JSON.stringify(["softmax", "full", "8"]) && !/zzz/.test(await f.textContent("#trace")), "unknown deep-link values fall back to defaults: " + fv);
+  await f.close();
+
+  // cold loads: a fresh page opened directly on each route
+  for (const [hash, tab, sel] of [["#results", "results", "#results-grid table"], ["#method", "method", "#tab-method dl"], ["#play/attention/greedy/2", "play", "#trace"]]) {
+    const c = await browser.newPage(); const errs = []; c.on("pageerror", (e) => errs.push(String(e)));
+    await c.goto(base + hash); await c.waitForSelector(sel, { timeout: 60000 });
+    const on = await c.$eval("nav .tab.on", (e) => e.dataset.tab), vis = await c.$$eval(".panel", (p) => p.filter((x) => !x.classList.contains("hidden")).map((x) => x.id));
+    ok(on === tab && JSON.stringify(vis) === JSON.stringify(["tab-" + tab]) && errs.length === 0, `cold load of ${hash} shows only the ${tab} tab: ${on} ${vis}`);
+    if (tab === "results") ok((await c.$$eval("#results-grid table", (t) => t.length)) === 6, "cold #results builds six tables");
+    await c.close();
+  }
+
+  // cold deep links must land at the top, with the first content below the sticky header, at phone widths too
+  for (const width of [1100, 390, 320]) for (const hash of ["#results", "#method", "#play/attention/greedy/2", "#play"]) {
+    const c = await browser.newPage({ viewport: { width, height: 800 } });
+    await c.goto(base + hash); await c.waitForSelector(hash === "#results" ? "#results-grid table" : hash === "#method" ? "#tab-method dl" : "#trace", { timeout: 60000 }); await c.waitForTimeout(200);
+    const r = await c.evaluate(() => { const hd = document.querySelector("header").getBoundingClientRect().bottom, lede = document.querySelector(".panel:not(.hidden)").firstElementChild.getBoundingClientRect(); return { y: Math.round(scrollY), hd: Math.round(hd), top: Math.round(lede.top), bottom: Math.round(lede.bottom) }; });
+    ok(r.y === 0 && r.top >= r.hd - 1, `cold ${hash} at ${width}px starts at the top, first paragraph below the header: ${JSON.stringify(r)}`);
+    await c.close();
+  }
+
+  // narrow screens: no element sticks out of the viewport, and a table wider than the screen scrolls inside its own box, never the page
+  for (const width of [390, 320]) {
+    const m = await browser.newPage({ viewport: { width, height: 800 } });
+    for (const tab of ["play", "results", "method"]) {
+      await m.goto(base + "#" + tab); await m.waitForSelector("#tab-" + tab + ":not(.hidden)", { timeout: 60000 });
+      if (tab === "results") await m.waitForSelector("#results-grid table", { timeout: 60000 });
+      if (tab === "play") { await m.selectOption("#w-select", "attention"); await m.selectOption("#p-select", "eager"); }
+      const r = await m.evaluate((w) => {
+        const out = [...document.querySelectorAll("body *")].filter((e) => !e.closest("pre, .table-scroll, svg") && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().right > w + 0.5).map((e) => e.tagName + "." + e.className + " " + Math.round(e.getBoundingClientRect().right));
+        const tables = [...document.querySelectorAll("table")].filter((t) => t.offsetParent !== null && !t.closest(".table-scroll") && t.getBoundingClientRect().right > w + 0.5).length;
+        return { out: out.slice(0, 3), tables, doc: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      }, width);
+      ok(r.out.length === 0 && r.doc <= 0 && r.tables === 0, `no overflow at ${width}px on #${tab}: ${JSON.stringify(r)}`);
+    }
+    await m.close();
+  }
+  await page.click('[data-tab="method"]');
+  ok((await page.textContent("#tab-method")).includes("No GPU, no network"), "method tab states there is no GPU and no network");
+  ok((await page.textContent("#tab-method")).includes("MIT, Copyright (c) 2024, the tiny corp"), "method tab credits tinygrad licence");
+} finally {
+  await browser.close();
+  server.close();
+}
+console.log(failed ? `browser: ${failed} FAILURES` : "browser: all flows pass");
+process.exit(failed ? 1 : 0);

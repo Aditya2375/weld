@@ -1,0 +1,16 @@
+{
+  "name": "weld",
+  "version": "1.0.0",
+  "description": "A lazy tensor graph, three kernel-fusion policies and a small cost model, written from the ideas in tinygrad and measured on six workloads. No GPU, no network, zero runtime dependencies.",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "test": "make test",
+    "test:browser": "node tests/browser.mjs",
+    "serve": "python3 -m http.server 8000 --directory docs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.1"
+  }
+}
