@@ -3,15 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Weld - kernel fusion on a lazy tensor graph, implemented and measured</title>
+<title>Weld — six kernels become one, measured</title>
 <meta name="description" content="A lazy tensor graph, three kernel-fusion policies and a small cost model, written from the ideas in tinygrad and measured on six workloads: kernels, bytes moved, recomputed arithmetic and float32 error. No GPU, no network, runs in the browser.">
+<meta name="color-scheme" content="dark">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@300;400;500&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
   <div class="wrap head-row">
-    <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><div><h1>Weld</h1><p class="tag">kernel fusion, measured</p></div></div>
+    <a class="brand" href="#play"><span class="mark">Weld</span><span class="tag">kernel fusion, measured</span></a>
     <nav>
       <a href="#play" data-tab="play" class="tab on">Playground</a>
       <a href="#results" data-tab="results" class="tab">Results</a>
@@ -19,18 +23,43 @@
     </nav>
   </div>
 </header>
+
+<section class="hero wrap">
+  <p class="kicker">lazy tensor graph · three schedulers · one cost model</p>
+  <h1>The graph decides<br><em>how many kernels</em> run.</h1>
+  <p class="sub">A lazy tensor library builds the graph first and decides afterwards how much of it can run in a
+  single kernel. Weld is a small version of that idea, written from scratch: pick a workload and a policy, and
+  see which nodes get stored, which get folded into their neighbours, the kernels that result, and what each
+  schedule costs in memory traffic and arithmetic. Every kernel shown is the kernel the page runs.</p>
+  <div class="proof" aria-label="softmax at the default cost model">
+    <div class="proof__col">
+      <span class="proof__label">eager</span>
+      <strong>5</strong><span class="proof__unit">kernels</span>
+      <span class="proof__note">513 KB moved</span>
+    </div>
+    <div class="proof__arrow" aria-hidden="true">→</div>
+    <div class="proof__col proof__col--win">
+      <span class="proof__label">full fusion</span>
+      <strong>3</strong><span class="proof__unit">kernels</span>
+      <span class="proof__note">257 KB moved</span>
+    </div>
+    <p class="proof__cap">softmax over 256 values, 64 rows, at the default cost model. The numbers move when you change the controls below; they are computed here, not quoted.</p>
+  </div>
+</section>
+
 <main class="wrap">
 
   <section id="tab-play" class="panel">
-    <p class="lede">A tensor library that is lazy builds a graph of operations first and decides later how many GPU kernels to launch. <strong>Weld</strong> is a small version of that idea. Pick a workload and a scheduling policy to see which nodes are stored, which are folded into their neighbours, the kernels that result, and what they cost in memory traffic and arithmetic. Every kernel shown is the one the page runs.</p>
-    <div class="ask-bar">
-      <select id="w-select" aria-label="workload"></select>
-      <select id="p-select" aria-label="policy"></select>
-      <select id="r-select" aria-label="cost model"></select>
+    <div class="deck">
+      <label class="ctl"><span>workload</span><select id="w-select" aria-label="workload"></select></label>
+      <label class="ctl"><span>policy</span><select id="p-select" aria-label="policy"></select></label>
+      <label class="ctl"><span>cost model</span><select id="r-select" aria-label="cost model"></select></label>
     </div>
     <div class="chips" id="status"></div>
-    <h3>Graph, schedule and kernels</h3>
-    <pre class="md chart tall" id="trace"></pre>
+    <div class="slab">
+      <div class="slab__bar"><span>the schedule, the buffers, the kernels</span><span>generated in this page</span></div>
+      <pre class="md chart tall" id="trace"></pre>
+    </div>
   </section>
 
   <section id="tab-results" class="panel hidden">
@@ -48,10 +77,14 @@
       <dt>Numerics</dt><dd>Buffers hold float32 and arithmetic inside a kernel runs in float64, which is how a JavaScript interpreter works. A fused kernel skips the float32 rounding of the values it does not store, so fusion changes the bits of the answer. The reference evaluator keeps everything in float64.</dd>
       <dt>Limits</dt><dd>Six workloads, small shapes, one reduce axis (the last), no gradients, no real device, no timing. The optimum is searched over shared nodes only. Fusion that is outside that space can still be cheaper: layernorm under eager at the lowest memory price is.</dd>
     </dl>
-    <p class="fine">Inspired by tinygrad (tinygrad/tinygrad, MIT, Copyright (c) 2024, the tiny corp). Weld uses none of its code, is not affiliated with it, and does not run tinygrad programs.</p>
   </section>
 </main>
-<footer><div class="wrap">MIT licensed. Inspired by <a href="https://github.com/tinygrad/tinygrad">tinygrad</a> (MIT). Synthetic data only.</div></footer>
+
+<footer class="wrap foot">
+  <span>MIT · Aditya Kulkarni</span>
+  <a href="https://github.com/Aditya2375/weld">source and tests ↗</a>
+</footer>
+
 <script type="module" src="app.js"></script>
 </body>
 </html>
